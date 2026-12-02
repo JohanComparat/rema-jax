@@ -6,6 +6,7 @@
 [![coverage](https://codecov.io/gh/JohanComparat/rema-jax/graph/badge.svg)](https://codecov.io/gh/JohanComparat/rema-jax)
 [![docs](https://readthedocs.org/projects/rema-jax/badge/?version=latest)](https://rema-jax.readthedocs.io/en/latest/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/JohanComparat/rema-jax/blob/main/LICENSE)
+[![data](https://zenodo.org/badge/DOI/10.5281/zenodo.24556115.svg)](https://doi.org/10.5281/zenodo.24556115)
 
 `rema` finds galaxy clusters in the DESI Legacy Imaging Surveys
 ([Dey et al. 2019](https://doi.org/10.3847/1538-3881/ab089d)) Data Release 11 (DR11) with a

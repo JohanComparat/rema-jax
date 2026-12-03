@@ -98,6 +98,27 @@ def test_plots(tmp_path):
     assert q.exists() and q.stat().st_size > 1000
 
 
+def test_write_plots_zrange(tmp_path, monkeypatch):
+    """write_plots draws the red-sequence model over the given redshift range (model.zrange), not
+    the plot's default 0.05-0.9."""
+    from rema.calib import driver, plots
+
+    seen = {}
+
+    def fake_rs(*args, zrange=(0.05, 0.9), **kw):
+        seen["zrange"] = zrange
+
+    monkeypatch.setattr(plots, "plot_redsequence", fake_rs)
+    monkeypatch.setattr(plots, "plot_zlambda", lambda *a, **k: None)
+    n = 4
+    mem = {"RANK": np.zeros(n, int), "PMEM": np.ones(n), "FLUX": np.ones((n, 4)), "FLUX_IVAR": np.ones((n, 4)),
+           "Z": np.full(n, 0.3), "REFMAG": np.full(n, 20.0)}
+    info = {"members": mem, "clusters": {"Z_LAMBDA": np.array([0.3])}, "good": np.array([True]),
+            "band_idx": [0, 1, 2, 3], "zl": {"Z_LAMBDA": np.array([0.3]), "Z_LAMBDA_E": np.array([0.01])}}
+    driver.write_plots(SimpleNamespace(rs=None), info, tmp_path, zrange=(0.1, 1.5))
+    assert seen["zrange"] == (0.1, 1.5)
+
+
 @pytest.mark.slow
 def test_cli_calibrate(tmp_path, monkeypatch):
     """`rema calibrate` on six spectroscopically seeded mock clusters: one EM iteration, the

@@ -358,11 +358,14 @@ def calibrate(args):
     cal.write(args.out)
     log.info("wrote %s", args.out)
     if getattr(args, "plots", None):
-        write_plots(cal, info, args.plots)
+        write_plots(cal, info, args.plots, zrange=cfg.model.zrange)
 
 
-def write_plots(cal: Calibration, info: dict, outdir) -> None:
-    """Write the diagnostic plots of the red sequence and of z_lambda against z_spec to ``outdir``."""
+def write_plots(cal: Calibration, info: dict, outdir, zrange=(0.05, 0.9)) -> None:
+    """Write the diagnostic plots of the red sequence and of z_lambda against z_spec to ``outdir``.
+
+    The red-sequence model is drawn over ``zrange`` (the calibration's ``model.zrange``).
+    """
     from pathlib import Path
 
     from .plots import plot_redsequence, plot_zlambda
@@ -372,6 +375,6 @@ def write_plots(cal: Calibration, info: dict, outdir) -> None:
     mem, cat, good, bidx = info["members"], info["clusters"], info["good"], info["band_idx"]
     sel = np.isin(mem["RANK"], np.flatnonzero(good)) & (mem["PMEM"] > 0.3)
     plot_redsequence(cal.rs, mem["FLUX"][sel][:, bidx], mem["FLUX_IVAR"][sel][:, bidx], mem["Z"][sel],
-                     mem["PMEM"][sel], mem["REFMAG"][sel], out / "redsequence.png")
+                     mem["PMEM"][sel], mem["REFMAG"][sel], out / "redsequence.png", zrange=tuple(zrange))
     plot_zlambda(cat["Z_LAMBDA"][good], info["zl"]["Z_LAMBDA"], info["zl"]["Z_LAMBDA_E"], out / "zlambda.png")
     log.info("plots in %s", out)

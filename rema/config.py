@@ -31,6 +31,17 @@ MASKBITS = {
 
 # DECam A/E(B-V) used for the Legacy Surveys MW_TRANSMISSION columns (DR11 catalogs page).
 EXTINCTION_DECAM = {"u": 3.995, "g": 3.214, "r": 2.165, "i": 1.592, "z": 1.211, "Y": 1.064}
+# WISE A/E(B-V) of MW_TRANSMISSION_W1 and MW_TRANSMISSION_W2 (same page).
+EXTINCTION_WISE = {"w1": 0.184, "w2": 0.113}
+
+
+def extinction_coefficient(band: str) -> float:
+    """Return A/E(B-V) of a DECam or WISE band.
+
+    >>> extinction_coefficient("z"), extinction_coefficient("w1")
+    (1.211, 0.184)
+    """
+    return {**EXTINCTION_DECAM, **EXTINCTION_WISE}[band]
 
 
 @dataclass(frozen=True)

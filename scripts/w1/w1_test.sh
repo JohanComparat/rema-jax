@@ -15,14 +15,14 @@
 # Variants: "NAME GALSET [--set ...]" lines; the defaults below, plus the lines of
 # $OUTDIR/variants.extra when present.
 #
-# Environment (defaults in brackets): OUTDIR [/sps/lsst/users/$USER/rema_w1], BLOCKS
+# Environment (defaults in brackets): W1_OUTDIR [/sps/lsst/users/$USER/rema_w1], BLOCKS
 # ["0 45 -10 5;0 60 -65 -40"], CALIB_BOX ["0 45 -10 5"], CHUNK [10], DRY_RUN=1 (print the sbatch
 # commands only); settings of scripts/slurm/ccin2p3.env (DR11, NRAND, partitions, EXTRA_SBATCH).
 set -euo pipefail
 
 STAGE=${1:?stage: prepare, calib, scan or status}
 REMA=${REMA:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
-OUTDIR=${OUTDIR:-/sps/lsst/users/$USER/rema_w1}
+OUTDIR=${W1_OUTDIR:-/sps/lsst/users/$USER/rema_w1}   # not OUTDIR: ccin2p3.env sets it
 BLOCKS=${BLOCKS:-0 45 -10 5;0 60 -65 -40}
 CALIB_BOX=${CALIB_BOX:-0 45 -10 5}
 CHUNK=${CHUNK:-10}

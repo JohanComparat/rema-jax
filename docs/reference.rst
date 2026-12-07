@@ -157,6 +157,14 @@ The keys most often changed:
    * - ``calib.niter``
      - 3
      - EM iterations of the calibration
+   * - ``calib.sigma_max``
+     - null
+     - Upper bound on the red-sequence scatter in mag, one value per colour or one for all, in the
+       initial model and in the fits (:doc:`euclid_q1`)
+   * - ``calib.template_prior``, ``calib.template_prior_zmin``
+     - null, 0
+     - Width in mag of a Gaussian prior that pulls the mean colours towards the starting template,
+       at the nodes above the redshift
    * - ``calib.wcen``, ``calib.wcen_niter``
      - true, 1
      - Whether to fit wcen.

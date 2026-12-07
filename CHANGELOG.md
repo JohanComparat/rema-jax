@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `calib.sigma_max`: an upper bound on the red-sequence scatter of each colour, in the initial model
+  and in the fits of `rema calibrate`; `calib.template_prior` and `calib.template_prior_zmin`: a
+  Gaussian prior that pulls the mean colours towards the starting template above a redshift.
+
 ## [0.7.0] - 2026-11-26
 
 ### Added

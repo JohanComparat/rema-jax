@@ -243,8 +243,18 @@ def calibrate_region(gal: dict, cfg: RemaConfig, footprint=None, rs0: RSModel | 
     tb = tuple(cfg.survey.bands)
     bidx = [tb.index(b) for b in rs0.bands]
     spec = gal["ZSPEC"] > 0
+    cc = cfg.calib
     rs, keep = initial_model(gal["FLUX"][spec][:, bidx], gal["FLUX_IVAR"][spec][:, bidx],
-                             gal["REFMAG"][spec], gal["ZSPEC"][spec], rs0, mstar, zrange=zr)
+                             gal["REFMAG"][spec], gal["ZSPEC"][spec], rs0, mstar, zrange=zr,
+                             sigma_max=cc.sigma_max)
+    # Optional prior of the mean colours towards the starting template (calib.template_prior).
+    prior = {}
+    if cc.template_prior is not None:
+        import jax.numpy as jnp
+
+        zm = np.asarray(rs.z_mean)
+        prior = {"mean_prior": np.asarray(rs0.at(jnp.asarray(zm)).mean, np.float64),
+                 "mean_prior_width": np.where(zm >= cc.template_prior_zmin, cc.template_prior, np.inf)}
     log.info("initial model from %d spectroscopic red galaxies (%.1fs)", int(keep.sum()), time.time() - t0)
     zredcorr = None
     base = {k: v for k, v in gal.items() if not k.startswith("ZRED")}
@@ -265,7 +275,8 @@ def calibrate_region(gal: dict, cfg: RemaConfig, footprint=None, rs0: RSModel | 
         mz = mem["Z"][msel]
         mw = mem["PMEM"][msel]
         rs, info = fit_redsequence(rs, mflux, mivar, mz, mw, mode=cfg.model.chisq_mode,
-                                   eps=cfg.survey.flux_floor, smooth=cfg.calib.smooth_prior)
+                                   eps=cfg.survey.flux_floor, smooth=cfg.calib.smooth_prior,
+                                   sigma_max=cc.sigma_max, **prior)
         rs = update_pivot(rs, mem["REFMAG"][msel], mz, mw)
         # zred correction from spectroscopic members with the new model.
         region2 = Region.build(base, rs, cfg, table_bands=tb, footprint=footprint, zredcorr=None,

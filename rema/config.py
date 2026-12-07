@@ -347,6 +347,11 @@ class CalibConfig:
     pivot_nodesize: float = 0.1
     corr_nodesize: float = 0.15
     smooth_prior: float = 1.0           # strength of the second-difference prior on the nodes
+    sigma_max: tuple[float, ...] | None = None   # upper bound on the red-sequence scatter, one value
+                                        # per colour (or one for all), in the initial model and the fits
+    template_prior: float | None = None  # width (mag) of a Gaussian prior pulling the mean colours
+                                        # towards the starting template, at nodes z >= template_prior_zmin
+    template_prior_zmin: float = 0.0
     wcen: bool = True                   # fit the wcen centring model after the red sequence
     wcen_niter: int = 1                 # 1: fit on BCG-centred clusters (as in DR10); 2: refit
                                         # on wcen-centred clusters

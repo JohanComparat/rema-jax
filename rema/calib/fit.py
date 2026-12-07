@@ -41,14 +41,21 @@ def _second_diff(x):
 
 def fit_redsequence(rs0: RSModel, flux, ivar, z, w, *, mode: str = "lupt", eps: float = 0.015,
                     smooth: float = 1.0, maxiter: int = 300, tol: float = 1e-7,
-                    fit=FIT_KEYS) -> tuple[RSModel, dict]:
+                    fit=FIT_KEYS, sigma_max=None, mean_prior=None,
+                    mean_prior_width=None) -> tuple[RSModel, dict]:
     """Fit the red-sequence nodes; return (model, info), info holding the loss history and ``niter``.
 
     ``z`` are the galaxies' cluster redshifts and ``w`` their membership weights. ``fit`` names
     the node groups left free; ``smooth`` scales the second-difference prior (0: no prior).
+    ``sigma_max`` (one value per colour) bounds the intrinsic scatter: a steep penalty above it
+    during the fit, then a clip. ``mean_prior`` (the shape of ``rs0.mean``) with
+    ``mean_prior_width`` (per mean node; ``inf`` for none) adds the Gaussian prior
+    sum ((mean - mean_prior) / width)^2 / 2, on the same per-galaxy scale as the smoothness prior.
     L-BFGS stops after ``maxiter`` steps, or when the loss changes by less than
     ``tol`` x max(1, |loss|).
     """
+    ls_max = None if sigma_max is None else np.log(np.broadcast_to(np.asarray(sigma_max, np.float64),
+                                                                     (rs0.ncol,)))
     with jax.enable_x64(True):
         flux = jnp.asarray(np.asarray(flux, np.float64))
         ivar = jnp.asarray(np.asarray(ivar, np.float64))
@@ -56,7 +63,12 @@ def fit_redsequence(rs0: RSModel, flux, ivar, z, w, *, mode: str = "lupt", eps: 
         w = jnp.asarray(np.asarray(w, np.float64))
         rs64 = jax.tree_util.tree_map(lambda a: jnp.asarray(a, jnp.float64), rs0)
         params0 = {k: getattr(rs64, k) for k in fit}
+        if ls_max is not None and "log_sigma" in params0:
+            params0["log_sigma"] = jnp.minimum(params0["log_sigma"], jnp.asarray(ls_max)[None, :])
         wsum = jnp.sum(w)
+        if mean_prior is not None:
+            mp = jnp.asarray(np.asarray(mean_prior, np.float64))
+            inv_w = jnp.asarray(1.0 / np.asarray(mean_prior_width, np.float64))[:, None]   # 0 for inf
 
         def loss(params):
             rs = dataclasses.replace(rs64, **params)
@@ -67,7 +79,13 @@ def fit_redsequence(rs0: RSModel, flux, ivar, z, w, *, mode: str = "lupt", eps: 
             for k, v in params.items():
                 d2 = _second_diff(v) / PRIOR_SCALE[k]
                 prior = prior + 0.5 * jnp.sum(d2**2)
-            return data + smooth * prior / wsum
+            extra = 0.0
+            if mean_prior is not None and "mean" in params:
+                extra = extra + 0.5 * jnp.sum(((params["mean"] - mp) * inv_w) ** 2) / wsum
+            if ls_max is not None and "log_sigma" in params:
+                over = jnp.maximum(params["log_sigma"] - jnp.asarray(ls_max)[None, :], 0.0)
+                extra = extra + 0.5 * jnp.sum((over / 0.01) ** 2)
+            return data + smooth * prior / wsum + extra
 
         opt = optax.lbfgs()
         value_and_grad = optax.value_and_grad_from_state(loss)
@@ -88,6 +106,8 @@ def fit_redsequence(rs0: RSModel, flux, ivar, z, w, *, mode: str = "lupt", eps: 
             if abs(prev - value) < tol * max(1.0, abs(value)):
                 break
             prev = value
+        if ls_max is not None and "log_sigma" in params:
+            params["log_sigma"] = jnp.minimum(params["log_sigma"], jnp.asarray(ls_max)[None, :])
         rs = dataclasses.replace(rs64, **params)
         rs = jax.tree_util.tree_map(lambda a: np.asarray(a, np.float64), rs)
     log.info("red-sequence fit: %d galaxies (sum w = %.1f), %d iterations, loss %.5f -> %.5f",

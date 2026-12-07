@@ -49,6 +49,33 @@ def test_fit_recovers_red_sequence(truth):
     assert info["loss"][-1] < info["loss"][0]
 
 
+def test_fit_sigma_max_and_template_prior(truth):
+    """calib.sigma_max bounds the fitted scatter; calib.template_prior pulls the mean colours of the
+    nodes above template_prior_zmin towards the given means and leaves the others to the data."""
+    rng = np.random.default_rng(12)
+    flux, ivar, z, refmag = _members(truth, rng, 3000)
+    start = dataclasses.replace(truth, log_sigma=jnp.log(jnp.full_like(truth.log_sigma, 0.12)))
+    smax = np.array([0.04, 0.05, 0.03])
+    fit, _ = fit_redsequence(start, flux, ivar, z, np.ones(z.size), smooth=0.1, sigma_max=smax)
+    assert np.all(np.exp(np.asarray(fit.log_sigma)) <= smax[None, :] * (1 + 1e-6))
+    zm = np.asarray(truth.z_mean)
+    target = np.asarray(truth.mean) + 0.3                   # far from the data
+    width = np.where(zm >= 0.5, 1e-3, np.inf)               # a tight prior on the high-z nodes only
+    fit2, _ = fit_redsequence(truth, flux, ivar, z, np.ones(z.size), smooth=0.1, mean_prior=target,
+                              mean_prior_width=width)
+    hi, lo = zm >= 0.5, zm < 0.4
+    np.testing.assert_allclose(np.asarray(fit2.mean)[hi], target[hi], atol=0.01)
+    np.testing.assert_allclose(np.asarray(fit2.mean)[lo], np.asarray(truth.mean)[lo], atol=0.05)
+
+
+def test_initial_model_sigma_max(truth):
+    rng = np.random.default_rng(6)
+    flux, ivar, z, refmag = _members(truth, rng, 4000)
+    rs, _ = initial_model(flux, ivar, refmag, z, truth, MStar("des_z03"), zrange=(0.1, 0.8), min_gal=20,
+                          sigma_max=0.02)
+    assert np.all(np.exp(np.asarray(rs.log_sigma)) <= 0.02 * (1 + 1e-6))
+
+
 def test_initial_model_finds_red_sequence(truth):
     rng = np.random.default_rng(5)
     flux, ivar, z, refmag = _members(truth, rng, 8000)

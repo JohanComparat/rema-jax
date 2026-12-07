@@ -37,11 +37,13 @@ def observed_colours(flux, ivar, iref, zeropoint: float = 22.5):
 
 def initial_model(flux, ivar, refmag, zspec, rs0: RSModel, mstar_fn, *, zrange=(0.05, 0.9),
                   dz_bin: float = 0.04, dmag: float = 1.75, sigma_start: float = 0.15,
-                  nsig: float = 2.0, niter: int = 6, min_gal: int = 30) -> tuple[RSModel, np.ndarray]:
+                  nsig: float = 2.0, niter: int = 6, min_gal: int = 30,
+                  sigma_max=None) -> tuple[RSModel, np.ndarray]:
     """Refine ``rs0`` on spectroscopic galaxies; return (model, mask of the retained galaxies).
 
     Galaxies outside ``zrange`` widened by 0.02, or fainter than m*(z) + ``dmag``, are left out;
-    a redshift bin with fewer than ``min_gal`` retained galaxies keeps its values.
+    a redshift bin with fewer than ``min_gal`` retained galaxies keeps its values. ``sigma_max``
+    (one value per colour, or one for all) bounds the clipping width and the scatter.
     """
     flux = np.asarray(flux, np.float64)
     ivar = np.asarray(ivar, np.float64)
@@ -59,7 +61,8 @@ def initial_model(flux, ivar, refmag, zspec, rs0: RSModel, mstar_fn, *, zrange=(
     zs = np.asarray(rs0.z_sigma)
     zp = np.asarray(rs0.z_pivot)
     mean = np.asarray(rs0.at(jnp.asarray(zm)).mean, np.float64)
-    width = np.full((zm.size, ncol), sigma_start)
+    smax = np.full(ncol, np.inf) if sigma_max is None else np.broadcast_to(np.asarray(sigma_max, np.float64), (ncol,))
+    width = np.minimum(np.full((zm.size, ncol), sigma_start), smax[None, :])
     keep = ok.copy()
     spl = NaturalSpline(zm)
     at0 = rs0.at(jnp.asarray(np.clip(zspec, zm[0], zm[-1])))
@@ -79,7 +82,7 @@ def initial_model(flux, ivar, refmag, zspec, rs0: RSModel, mstar_fn, *, zrange=(
             new_mean[k] = mean[k] + np.median(r, axis=0)
             mad = 1.4826 * np.median(np.abs(r - np.median(r, axis=0)), axis=0)
             intr = np.sqrt(np.maximum(mad**2 - np.median(cerr[sel] ** 2, axis=0), 0.01**2))
-            new_width[k] = np.maximum(intr, 0.5 * width[k])
+            new_width[k] = np.minimum(np.maximum(intr, 0.5 * width[k]), smax)
         mean, width = new_mean, new_width
         log.info("initial model iteration %d: %d galaxies retained", it, int(keep.sum()))
     sig = np.stack([np.interp(zs, zm, width[:, j]) for j in range(ncol)], axis=1)

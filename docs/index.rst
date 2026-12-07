@@ -82,6 +82,7 @@ Differences from redMaPPer
    photoz_finders
    photoz_study_findings
    public_catalogues_scan
+   w1_highz
    cluster_randoms
    cluster_statistics_dr11
    erass1_dr11

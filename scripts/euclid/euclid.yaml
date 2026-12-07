@@ -1,0 +1,18 @@
+# Euclid Q1 with the Euclid bands alone (docs/euclid_q1.rst): the differences from rema's defaults.
+# The galaxy tables come from scripts/euclid/q1_to_rema.py (nanomaggies, dereddened).
+survey:
+  bands: [vis, y, j, h]
+  ref_band: h
+  zeropoint: 22.5
+  mag_max: 23.27          # m*_H(1.5) + 2.5, as in q1_to_rema.py
+  zspec_exclude_surveys: []
+model:
+  zrange: [0.1, 1.5]
+  mstar: euclid_h_ezgal
+  # BC03 colours from EzGal with an earlier VIS passband (calibration a1b); path relative to the
+  # repository root. The packaged bc03_euclid_visyjh uses the end-of-life ESA passbands (a1c).
+  template: scripts/euclid/colors_ezgal_euclid_visyjh_zf3.fits
+scan:
+  zrange: [0.1, 1.6]
+calib:
+  sigma_max: [0.10, 0.04, 0.04]   # cap on the scatter of VIS-Y, Y-J, J-H

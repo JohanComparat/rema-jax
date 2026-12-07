@@ -88,6 +88,12 @@ Differences from redMaPPer
 
 .. toctree::
    :maxdepth: 2
+   :caption: Other surveys
+
+   euclid_q1
+
+.. toctree::
+   :maxdepth: 2
    :caption: Hands-on
 
    install

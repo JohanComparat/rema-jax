@@ -7,6 +7,8 @@
 - `calib.sigma_max`: an upper bound on the red-sequence scatter of each colour, in the initial model
   and in the fits of `rema calibrate`; `calib.template_prior` and `calib.template_prior_zmin`: a
   Gaussian prior that pulls the mean colours towards the starting template above a redshift.
+- Documentation page *Euclid Q1: clusters with VIS, Y, J and H* (`docs/euclid_q1.rst`): galaxy tables
+  from the Q1 catalogue, calibration to z = 1.5 and blind catalogues in the three Deep Fields.
 
 ## [0.7.0] - 2026-11-26
 

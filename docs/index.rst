@@ -83,6 +83,7 @@ Differences from redMaPPer
    photoz_study_findings
    public_catalogues_scan
    cluster_randoms
+   grid_lambda_scan
    cluster_statistics_dr11
    erass1_dr11
 

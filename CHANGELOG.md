@@ -4,6 +4,9 @@
 
 ### Added
 
+- Documentation page *Richness on a sky grid* (`docs/grid_lambda_scan.rst`) on the DR11 south
+  grid-lambda products, with sky maps, two wedges, a 3D map and the depth dependence
+  (`docs/figures/grid_lambda/make_figures.py`).
 - `calib.sigma_max`: an upper bound on the red-sequence scatter of each colour, in the initial model
   and in the fits of `rema calibrate`; `calib.template_prior` and `calib.template_prior_zmin`: a
   Gaussian prior that pulls the mean colours towards the starting template above a redshift.

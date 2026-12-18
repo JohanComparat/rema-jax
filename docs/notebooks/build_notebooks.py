@@ -1,11 +1,13 @@
 """Build, execute and check the DR11 notebooks of the documentation.
 
-    python docs/notebooks/build_notebooks.py [blind] [pipeline] [scan] [redmapper]  # write (no outputs)
-    python docs/notebooks/build_notebooks.py --execute [names] [--kernel K]         # write and execute
-    python docs/notebooks/build_notebooks.py --check                                # check executed ones
+    python docs/notebooks/build_notebooks.py [names]                        # write (no outputs)
+    python docs/notebooks/build_notebooks.py --execute [names] [--kernel K]  # write and execute
+    python docs/notebooks/build_notebooks.py --check [names]                 # check executed ones
 
-The four notebooks are blind, pipeline, scan and redmapper (``<name>_dr11.ipynb`` next to this
-file).
+The seven notebooks are blind, pipeline, scan, redmapper, calibrate, grid_lambda and
+cluster_randoms (``<name>_dr11.ipynb`` next to this file).
+The last three read the per-sweep galaxy tables of ``blind`` when they exist, and share one
+footprint per set of sweeps (``REMA_WORK/footprints``).
 Execution needs the DR11 data and the ``rema`` Jupyter kernel
 (``python -m ipykernel install --user --name rema``, or another one with ``--kernel``); run it on a
 GPU with ``JAX_PLATFORMS=cuda``.
@@ -33,7 +35,7 @@ from nbformat.v4 import new_code_cell, new_markdown_cell, new_notebook
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-ORDER = ("blind", "pipeline", "scan", "redmapper")
+ORDER = ("blind", "pipeline", "scan", "redmapper", "calibrate", "grid_lambda", "cluster_randoms")
 
 
 def md(text):
@@ -208,6 +210,9 @@ def blind_cells():
     Larger areas run as many regions on an HPC cluster (`scripts/slurm/rema_dr11_blind.sh`).
     The pipeline notebook runs the same sweeps that way and compares the two catalogues; the last
     section here compares this catalogue with the DR11 south production catalogue.
+    Three more notebooks run on the same sweeps: the red-sequence calibration (`calibrate_dr11`),
+    the richness on a sky grid (`grid_lambda_dr11`) and the random catalogue of a volume-limited
+    sample (`cluster_randoms_dr11`).
     """))
 
     c.append(md("""
@@ -1551,6 +1556,11 @@ print(positions)
     `rema scan` uses the calibration's configuration unless `--config` is given.
     As for blind mode, pass `--config` to `rema ingest` and `rema maps` when the calibration was
     made with a non-default configuration, and set `JAX_PLATFORMS=cuda` to run on a GPU.
+
+    For a table of positions anywhere in DR11 south, `rema scan-positions targets.fits --out
+    targets_rema.fits` ingests the sweeps and builds the footprints it needs, runs the scan and the
+    spectroscopic post-processing, and joins the result to the table
+    ([Public catalogues](../public_catalogues_scan.rst)).
     """))
     return c
 
@@ -1600,8 +1610,670 @@ def redmapper_cells():
     return cells
 
 
+# --------------------------------------------------------------------------- shared by calibrate, grid_lambda, cluster_randoms
+STRIP_INPUTS = '''
+import hashlib
+import subprocess
+
+from rema.sky.maps import Footprint, build_footprint
+from rema.sky.regions import sweep_union
+
+GALDIR = REMA_WORK / "galaxies"     # one galaxy table per sweep, shared with the blind and pipeline notebooks
+SKY = sweep_union(SWEEPS)           # a Box when the sweeps tile a rectangle, else a BoxUnion
+BOUND = SKY.bounding()
+# The footprint of SKY, shared by the notebooks that run on the same sweeps.
+FOOTPRINT = REMA_WORK / "footprints" / (hashlib.sha1(" ".join(sorted(SWEEPS)).encode()).hexdigest()[:12] + ".fits")
+BOX_ARGS = [str(a) for b in SKY.boxes for a in ("--box", b.ra_min, b.ra_max, b.dec_min, b.dec_max)]
+
+
+def sky_footprint(cfg):
+    """The footprint of SKY: read from FOOTPRINT when it exists, else built from RANDOMS and written there."""
+    if FOOTPRINT.exists():
+        return Footprint.read(FOOTPRINT)
+    rnd, density = read_all_randoms(cfg, BOUND)
+    fp = build_footprint(rnd, cfg, box=SKY, density=density)
+    FOOTPRINT.parent.mkdir(parents=True, exist_ok=True)
+    fp.write(FOOTPRINT)
+    return fp
+
+
+PROGRESS = re.compile(r"seeds \\(K=|round \\d+,|richness: \\d+/")
+
+
+def run_rema(*args):
+    """Run the command ``rema ARGS`` with this kernel's Python; print its log, without the progress lines."""
+    args = [str(a) for a in args]
+    print("$ rema " + " ".join(Path(a).name if "/" in a else a for a in args))
+    r = subprocess.run([sys.executable, "-m", "rema.cli", *args], capture_output=True, text=True)
+    for line in (r.stdout + r.stderr).splitlines():
+        if (" INFO " in line or " WARNING " in line) and not PROGRESS.search(line):
+            print("  " + line.split(" rema", 1)[-1].split(" ", 2)[-1])
+    if r.returncode:
+        print(r.stderr[-3000:])
+        raise RuntimeError(f"rema {args[0]} failed")
+'''
+
+
+# --------------------------------------------------------------------------- calibrate notebook
+def calibrate_cells():
+    c = []
+    c.append(md("""
+    # Red-sequence calibration on a set of DR11 sweeps
+
+    `rema calibrate` fits the red-sequence model of the cluster finder on the spectroscopic galaxies
+    of an area: the mean colours, slopes, scatters and correlations at the redshift nodes, the zred
+    and z_λ corrections, the χ² and zred backgrounds and the wcen centring model.
+    It runs here on the sweeps of the blind notebook (by default the 75 deg² strip RA 0–5°,
+    Dec −15° to 0°) with the configuration of the production calibration, and its model is compared
+    with the production calibration, which was fitted on RA 160–180° and 190–210°, Dec −10° to 10°.
+    The last section shows `calib.sigma_max`, a cap on the red-sequence scatter.
+
+    The steps are:
+
+    - the galaxy tables and the footprint, as in the blind notebook;
+    - the calibration, with its diagnostic plots;
+    - the model against the starting template and the production calibration;
+    - the cap on the scatter in the initial model.
+    """))
+
+    c.append(md("""
+    ## Setup and parameters
+
+    `SWEEPS` lists the sweep files, by name.
+    The notebook reads `REMA_DATA` (shared, read only) and writes to `REMA_WORK` (yours), as the
+    other notebooks; the galaxy tables in `GALDIR` and the footprint in `FOOTPRINT` are shared with
+    the notebooks that run on the same sweeps.
+    """))
+
+    c.append(code(SETUP_COMMON + SWEEPS_DEFAULT + STRIP_INPUTS + '''
+import jax.numpy as jnp
+from IPython.display import Image, display
+
+import rema
+from rema.calib.init import initial_model
+from rema.calibration import Calibration
+from rema.io.legacy import ingest_sweeps, read_galaxies
+from rema.model.profiles import MStar
+from rema.model.redsequence import RSModel
+
+WORK = REMA_WORK / "calibrate"
+WORK.mkdir(parents=True, exist_ok=True)
+
+print(f"rema {rema.__version__}, jax {jax.__version__}, devices: {jax.devices()}")
+print(f"{len(SWEEPS)} sweeps, {SKY.area_deg2():.1f} deg², sky: {SKY}")
+print(f"data: {REMA_DATA}; work: {REMA_WORK}")
+'''))
+
+    c.append(code(STYLE))
+
+    c.append(md("""
+    ## Configuration, galaxies and footprint
+
+    The configuration is that of the production calibration (`CALIB`), written out as YAML for the
+    command line.
+    `rema calibrate` has no calibration to read it from, so it takes it with `--config`
+    (see the [reference](../reference.rst)).
+    """))
+
+    c.append(code('''
+prod = Calibration.read(CALIB)
+cfg = prod.config
+cfg.to_yaml(WORK / "config.yaml")
+
+t0 = time.perf_counter()
+ingest_sweeps([REMA_DATA / "sweep" / "11.0" / s for s in SWEEPS], GALDIR, cfg)
+gal = read_galaxies(GALDIR, SKY, cfg)
+fp = sky_footprint(cfg)
+T["inputs"] = time.perf_counter() - t0
+spec = gal["ZSPEC"] > 0
+print(f"{gal['ID'].size:,} galaxies, {spec.sum():,} with ZSPEC > 0; unmasked area "
+      f"{fp.area_deg2():.2f} deg²; in {T['inputs']:.0f} s")
+print(f"model.zrange {cfg.model.zrange}, model.template {cfg.model.template!r}, "
+      f"calib.niter {cfg.calib.niter}, calib.sigma_max {cfg.calib.sigma_max}")
+'''))
+
+    c.append(md("""
+    ## The calibration
+
+    `rema calibrate` is an expectation–maximisation loop:
+
+    1. **Initial model:** the template colours are refined on the spectroscopic galaxies by
+       iterative clipping in redshift bins, which keeps the red ones.
+    2. **E-step:** every spectroscopic galaxy redder than the model seeds a cluster at its redshift,
+       and the clusters are found and percolated as in blind mode; their members carry the weights
+       p_mem.
+    3. **M-step:** one L-BFGS fit of all the red-sequence nodes on the weighted members, with a
+       smoothness prior.
+
+    After `calib.niter` iterations, the zred and z_λ corrections are fitted on the spectroscopic
+    redshifts, then the χ² and zred backgrounds and the wcen model.
+    On a laptop CPU it takes about 15 minutes for three sweeps.
+    """))
+
+    c.append(code('''
+CAL = WORK / "calib.fits"
+t0 = time.perf_counter()
+run_rema("calibrate", "--config", WORK / "config.yaml", "--galaxies", GALDIR, *BOX_ARGS,
+     "--footprint", FOOTPRINT, "--plots", WORK / "plots", "--out", CAL)
+T["calibrate"] = time.perf_counter() - t0
+
+cal = Calibration.read(CAL)
+for name, cc in (("this area", cal), ("production", prod)):
+    m = cc.meta
+    print(f"{name:>10}: NCLUSTER {m['NCLUSTER']}, NSPECGAL {m['NSPECGAL']}, ZLNMAD {m['ZLNMAD']:.4f}, "
+          f"NWCEN {m['NWCEN']}")
+print(f"in {T['calibrate'] / 60:.1f} min")
+'''))
+
+    c.append(md("""
+    ## Diagnostic plots
+
+    `--plots` writes two figures.
+    `redsequence.png` shows the colours of the members with p_mem > 0.3, at the pivot magnitude,
+    against their cluster's redshift, with the model mean and its scatter.
+    `zlambda.png` shows z_λ of the calibration clusters against the spectroscopic redshift of their
+    seed, before the z_λ correction.
+    """))
+
+    c.append(code('''
+for name in ("redsequence.png", "zlambda.png"):
+    display(Image(filename=str(WORK / "plots" / name), width=800))
+'''))
+
+    c.append(md("""
+    ## The model against the template and the production calibration
+
+    The mean colour and the intrinsic scatter of each colour, against redshift, for the starting
+    template (BC03), the calibration of this area and the production calibration.
+    The two calibrations come from different areas of the sky with the same configuration.
+    """))
+
+    c.append(code('''
+zr = cfg.model.zrange
+rs0 = RSModel.from_template(bands=cfg.survey.bands, ref_band=cfg.survey.ref_band,
+                            template=cfg.model.template, zrange=(zr[0], zr[1] + 0.05),
+                            mstar=cfg.model.mstar)
+z = np.linspace(zr[0], zr[1], 171)
+models = {"template": (rs0, GREY, ":"), "this area": (cal.rs, BLUE, "-"), "production": (prod.rs, ORANGE, "--")}
+curves = {}
+for name, (rs, _, _) in models.items():
+    a = rs.at(jnp.asarray(z))
+    curves[name] = (np.asarray(a.mean), np.sqrt(np.diagonal(np.asarray(a.cint), axis1=-2, axis2=-1)))
+
+colours = [f"{a}-{b}" for a, b in zip(cfg.survey.bands[:-1], cfg.survey.bands[1:])]
+fig, axes = plt.subplots(2, len(colours), figsize=(11, 5.5), sharex=True, constrained_layout=True)
+for j, col in enumerate(colours):
+    for name, (_, colour, ls) in models.items():
+        mean, sig = curves[name]
+        axes[0, j].plot(z, mean[:, j], color=colour, ls=ls, label=name)
+        axes[1, j].plot(z, sig[:, j], color=colour, ls=ls)
+    axes[0, j].set_title(col)
+    axes[1, j].set_xlabel("z")
+axes[0, 0].set_ylabel("mean colour [mag]")
+axes[1, 0].set_ylabel("intrinsic scatter [mag]")
+axes[0, 0].legend()
+plt.show()
+
+d = curves["this area"][0] - curves["production"][0]
+for lo, hi in ((0.05, 0.35), (0.35, 0.6), (0.6, zr[1])):
+    s = (z >= lo) & (z <= hi)
+    print(f"z {lo:.2f}-{hi:.2f}: largest |Δ mean| this area - production: "
+          + ", ".join(f"{col} {np.abs(d[s, j]).max():.3f}" for j, col in enumerate(colours)))
+'''))
+
+    c.append(md("""
+    ## A cap on the scatter: `calib.sigma_max`
+
+    Where few spectroscopic red galaxies are available (at high redshift, or in a band that sees
+    the 4000 Å break only weakly), the clipping of the initial model can widen the red sequence and
+    let blue galaxies in.
+    `calib.sigma_max` bounds the scatter, one value per colour or one for all, in the initial model
+    and in the fits of the M-step.
+    The cell below builds the initial model on the spectroscopic galaxies of this area with and
+    without a cap of 0.05 mag; a full calibration with the cap is
+    `rema calibrate ... --set calib.sigma_max=0.05`.
+    `calib.template_prior` (a width in mag) adds a Gaussian prior that pulls the mean colours
+    towards the template above `calib.template_prior_zmin`, for the same situation.
+    """))
+
+    c.append(code('''
+SIGMA_MAX = 0.05
+bidx = [list(cfg.survey.bands).index(b) for b in rs0.bands]
+args = (gal["FLUX"][spec][:, bidx], gal["FLUX_IVAR"][spec][:, bidx], gal["REFMAG"][spec], gal["ZSPEC"][spec],
+        rs0, MStar(cfg.model.mstar))
+init = {cap: initial_model(*args, zrange=zr, sigma_max=cap) for cap in (None, SIGMA_MAX)}
+
+fig, axes = plt.subplots(1, len(colours), figsize=(11, 3), sharey=True, constrained_layout=True)
+for j, col in enumerate(colours):
+    for cap, colour in ((None, BLUE), (SIGMA_MAX, ORANGE)):
+        rs, keep = init[cap]
+        a = rs.at(jnp.asarray(z))
+        sig = np.sqrt(np.diagonal(np.asarray(a.cint), axis1=-2, axis2=-1))[:, j]
+        axes[j].plot(z, sig, color=colour, label=f"sigma_max {cap} ({keep.sum():,} galaxies)")
+    axes[j].set(title=col, xlabel="z")
+axes[0].set_ylabel("initial scatter [mag]")
+axes[0].legend(fontsize=8)
+plt.show()
+for cap in (None, SIGMA_MAX):
+    rs, keep = init[cap]
+    s = np.exp(np.asarray(rs.log_sigma))
+    print(f"sigma_max {cap}: {keep.sum():,} galaxies retained; scatter at the nodes from {s.min():.3f} "
+          f"to {s.max():.3f} mag")
+'''))
+
+    c.append(code('''
+print("wall-clock times: " + ", ".join(f"{k} {v:.0f} s" for k, v in T.items()))
+'''))
+    return c
+
+
+# --------------------------------------------------------------------------- grid-lambda notebook
+def grid_lambda_cells():
+    c = []
+    c.append(md("""
+    # Richness on a sky grid over a set of DR11 sweeps
+
+    `rema grid-points` and `rema grid-lambda` measure the richness λ at fixed positions and fixed
+    redshifts: the points of a nested HEALPix grid, λ(z) in the percolation aperture at the point
+    itself, without centring and without a fit of the redshift.
+    These are the values the finder records where there is no cluster, and they serve as
+    scan-mode randoms ([Richness on a sky grid](../grid_lambda_scan.rst)).
+    The notebook runs the levels 64, 128 and 256 of the grid on the sweeps of the blind notebook,
+    with the production calibration, and compares the result with the DR11 south grid of the
+    production run at the same points.
+    """))
+
+    c.append(md("""
+    ## Setup and parameters
+
+    `SWEEPS` lists the sweep files, by name, and `LEVELS` the levels of the grid: level N adds the
+    points that level N/2 lacks, so the union of the levels 64 to N is one point per NSIDE-N pixel.
+    """))
+
+    c.append(code(SETUP_COMMON + SWEEPS_DEFAULT + STRIP_INPUTS + '''
+import rema
+from rema.calibration import Calibration
+from rema.io.legacy import ingest_sweeps, read_galaxies
+from rema.modes.common import Region
+from rema.modes.grid_lambda import grid_points, grid_zsteps, run_grid
+from rema.randoms.domain import RunDomain
+
+WORK = REMA_WORK / "grid_lambda"
+WORK.mkdir(parents=True, exist_ok=True)
+LEVELS = (64, 128, 256)
+GRID_DR11 = PRODUCTS / "rema_dr11_v0.2.0_grid_lambda"   # the production grid, for the comparison
+
+print(f"rema {rema.__version__}, jax {jax.__version__}, devices: {jax.devices()}")
+print(f"{len(SWEEPS)} sweeps, {SKY.area_deg2():.1f} deg², sky: {SKY}")
+'''))
+
+    c.append(code(STYLE))
+
+    c.append(md("""
+    ## Calibration, galaxies and footprint
+
+    The calibration of the production run sets the configuration, as in the blind notebook.
+    """))
+
+    c.append(code('''
+cal = Calibration.read(CALIB)
+cfg = cal.config
+t0 = time.perf_counter()
+ingest_sweeps([REMA_DATA / "sweep" / "11.0" / s for s in SWEEPS], GALDIR, cfg)
+gal = read_galaxies(GALDIR, SKY, cfg)
+fp = sky_footprint(cfg)
+reg = Region.build(gal, cal.rs, cfg, footprint=fp, zredcorr=cal.zredcorr, bkg=cal.bkg,
+                   zlcorr=cal.zlcorr, zbkg=cal.zbkg, wcen_params=cal.wcen)
+T["inputs"] = time.perf_counter() - t0
+print(f"{gal['ID'].size:,} galaxies, unmasked area {fp.area_deg2():.2f} deg², in {T['inputs']:.0f} s")
+'''))
+
+    c.append(md("""
+    ## The grid points
+
+    The points are centres of NSIDE-4096 pixels (NESTED).
+    `grid_points(N, domain)` returns those of level N inside a domain, here the boxes of the sweeps
+    with the |b| > 15° cut of the production catalogue.
+    `rema grid-points --nside N --domain domain.fits --out points_N.fits` writes the same table.
+    """))
+
+    c.append(code('''
+dom = RunDomain(boxes=[[b.ra_min, b.ra_max, b.dec_min, b.dec_max] for b in SKY.boxes],
+                parts=np.zeros(len(SKY.boxes)), regions=np.arange(len(SKY.boxes)), glat_min=15.0)
+levels = [grid_points(n, dom) for n in LEVELS]
+pts = {k: np.concatenate([p[k] for p in levels]) for k in levels[0]}
+for n, p in zip(LEVELS, levels):
+    print(f"level {n:4d}: {p['PIX'].size:6,} points")
+print(f"{pts['PIX'].size:,} points, one per {SKY.area_deg2() / pts['PIX'].size * 3600:.0f} arcmin²")
+
+fig, ax = plt.subplots(figsize=(5, 6))
+for n, p, colour in zip(LEVELS, levels, (ORANGE, AQUA, BLUE)):
+    ax.scatter(p["RA"], p["DEC"], s=3 if n == LEVELS[-1] else 10, color=colour, label=f"level {n}")
+outline(ax, SKY, color=GREY, lw=1)
+ax.invert_xaxis()
+ax.set(xlabel="RA [deg]", ylabel="Dec [deg]", aspect="equal")
+ax.legend(loc="upper left", bbox_to_anchor=(1, 1))
+plt.show()
+'''))
+
+    c.append(md("""
+    ## λ(z) at the points
+
+    `run_grid` solves λ at every point and every redshift of `grid_zsteps(cfg)` (0.05 to 0.89 in
+    steps of 0.02), in the percolation aperture r_λ = r0 (λ/100)^β, r0 = 1 h⁻¹Mpc, β = 0.2.
+    It returns one row per point with the arrays `LAMBDA_STEPS`, `LAMBDA_E_STEPS`, `R_LAMBDA_STEPS`,
+    `SCALEVAL_STEPS`, `MASKFRAC_STEPS` and `LNLAMLIKE_STEPS` (−1 where λ < 1).
+    `rema grid-lambda` runs the same on the points of a file, region by region.
+    """))
+
+    c.append(code('''
+zsteps = grid_zsteps(cfg)
+t0 = time.perf_counter()
+grid, _ = run_grid(reg, pts["RA"], pts["DEC"], ids=pts["PIX"], zsteps=zsteps)
+T["grid"] = time.perf_counter() - t0
+lam = np.asarray(grid["LAMBDA_STEPS"])
+maskfrac = np.asarray(grid["MASKFRAC_STEPS"])
+print(f"{lam.shape[0]:,} points x {lam.shape[1]} redshifts in {T['grid']:.0f} s "
+      f"({T['grid'] / lam.shape[0] * 1e3:.0f} ms per point)")
+print(f"λ > 0 at {np.mean(lam > 0):.3f} of the steps; λ > 10 at {np.mean(lam > 10):.4f}")
+'''))
+
+    c.append(md("""
+    Two figures: λ of the points at two redshifts, and against redshift, the fraction of points with
+    λ above 5 and 10 and the mean λ of the points where it is measured.
+    Points with MASKFRAC ≥ 0.2 (the catalogue cut) are left out.
+    """))
+
+    c.append(code('''
+good = maskfrac < 0.2
+fig, axes = plt.subplots(1, 3, figsize=(12, 4.5), constrained_layout=True)
+for ax, zk in zip(axes[:2], (0.31, 0.51)):
+    k = int(np.argmin(np.abs(zsteps - zk)))
+    v = np.where(good[:, k] & (lam[:, k] > 0), lam[:, k], np.nan)
+    sc = ax.scatter(grid["RA"], grid["DEC"], c=v, s=4, cmap=RAMP, vmin=0, vmax=15)
+    outline(ax, SKY, color=GREY, lw=1)
+    ax.invert_xaxis()
+    ax.set(xlabel="RA [deg]", ylabel="Dec [deg]", title=f"grid λ at z = {zsteps[k]:.2f}", aspect="equal")
+    ax.grid(False)
+    fig.colorbar(sc, ax=ax, shrink=0.8, label="λ")
+ax = axes[2]
+for cut, colour in ((5, BLUE), (10, ORANGE)):
+    ax.plot(zsteps, np.mean((lam > cut) & good, axis=0) / np.mean(good, axis=0), color=colour,
+            label=f"fraction with λ > {cut}")
+ax.set(xlabel="z", ylabel="fraction of points", yscale="log")
+ax2 = ax.twinx()
+with np.errstate(invalid="ignore"):
+    ax2.plot(zsteps, np.nanmean(np.where(good & (lam > 0), lam, np.nan), axis=0), color=AQUA, label="mean λ (λ > 0)")
+ax2.set_ylabel("mean λ")
+ax2.grid(False)
+fig.legend(loc="upper right", bbox_to_anchor=(0.98, 0.98), fontsize=8)
+plt.show()
+'''))
+
+    c.append(md("""
+    ## Comparison with the DR11 south grid
+
+    The production grid holds the same points: the levels 64 and 128 in `grid_l64_128.fits` and
+    256 in `grid_l256.fits`.
+    It was measured region by region at CC-IN2P3, with a footprint made from the four randoms files
+    there.
+    With fewer randoms files, FRACGOOD and the depths per pixel are noisier, so SCALEVAL, the depth
+    and mask correction, differs by a few per cent, and λ, solved with it, follows.
+    The cell compares λ, SCALEVAL and λ/SCALEVAL, then λ where the two SCALEVAL agree.
+    """))
+
+    c.append(code('''
+from astropy.io import fits
+
+files = [GRID_DR11 / "grid_l64_128.fits", GRID_DR11 / "grid_l256.fits"]
+if not all(f.exists() for f in files):
+    print(f"the production grid is not in {GRID_DR11}: comparison skipped")
+else:
+    ref = {"PIX": [], "LAMBDA_STEPS": [], "SCALEVAL_STEPS": []}
+    for f in files:
+        with fits.open(f, memmap=True) as h:
+            d = h["GRID"].data
+            m = np.isin(d["PIX"], pts["PIX"])
+            for k in ref:
+                ref[k].append(np.asarray(d[k][m]))
+            zref = np.asarray(h["ZSTEPS"].data.field(0))
+    ref = {k: np.concatenate(v) for k, v in ref.items()}
+    assert np.allclose(zref, zsteps), "different redshift grids"
+    order = np.argsort(ref["PIX"])
+    j = order[np.searchsorted(ref["PIX"][order], np.asarray(grid["MEM_MATCH_ID"]))]
+    assert np.array_equal(ref["PIX"][j], np.asarray(grid["MEM_MATCH_ID"]))
+    lam_ref, sv_ref = ref["LAMBDA_STEPS"][j], ref["SCALEVAL_STEPS"][j]
+    sv = np.asarray(grid["SCALEVAL_STEPS"])
+    both = good & (lam > 0) & (lam_ref > 0)
+    print(f"{both.sum():,} point-redshift pairs measured in both; relative difference of")
+    for name, a, b in (("λ", lam, lam_ref), ("SCALEVAL", sv, sv_ref), ("λ/SCALEVAL", lam / sv, lam_ref / sv_ref)):
+        rel = (a[both] - b[both]) / b[both]
+        print(f"  {name:>10}: median {np.median(rel):+.1e}, within 1%: {np.mean(np.abs(rel) < 0.01):.3f}, "
+              f"within 10%: {np.mean(np.abs(rel) < 0.1):.3f}")
+    rel = (lam[both] - lam_ref[both]) / lam_ref[both]
+    rel_sv = (sv[both] - sv_ref[both]) / sv_ref[both]
+    same = np.abs(rel_sv) < 0.002
+    print(f"correlation of the relative differences of λ and SCALEVAL: {np.corrcoef(rel, rel_sv)[0, 1]:.2f}")
+    print(f"where SCALEVAL agrees within 0.2% ({same.sum():,} pairs), λ agrees within 1% for "
+          f"{np.mean(np.abs(rel[same]) < 0.01):.3f} of them")
+    only = good & ((lam > 0) != (lam_ref > 0))
+    print(f"λ measured in one grid only at {only.sum():,} of {good.sum():,} pairs")
+
+    fig, ax = plt.subplots(figsize=(4.5, 4.2), constrained_layout=True)
+    ax.scatter(lam_ref[both], lam[both], s=2, color=BLUE, alpha=0.3)
+    hi = np.percentile(lam_ref[both], 99.9)
+    ax.plot([0, hi], [0, hi], color=GREY, lw=1)
+    ax.set(xlabel="λ, DR11 south grid", ylabel="λ, this notebook", xlim=(0, hi), ylim=(0, hi))
+    plt.show()
+'''))
+
+    c.append(code('''
+print("wall-clock times: " + ", ".join(f"{k} {v:.0f} s" for k, v in T.items()))
+'''))
+    return c
+
+
+# --------------------------------------------------------------------------- cluster-randoms notebook
+def cluster_randoms_cells():
+    c = []
+    c.append(md("""
+    # Random catalogue of a volume-limited cluster sample
+
+    `rema cluster-randoms` turns a cluster catalogue into volume-limited samples and their random
+    catalogues ([Cluster randoms](../cluster_randoms.rst)).
+    Every cluster of a sample is copied to random points where the catalogue is volume limited at
+    its redshift; the completeness of the membership solve gives each copy the SCALEVAL and
+    MASKFRAC the finder would have recorded there, and the copies that the catalogue cuts would
+    have rejected lose their weight.
+    The notebook runs the six steps on the clusters of the production catalogue inside the sweeps
+    of the blind notebook, and compares the sample with its randoms.
+    """))
+
+    c.append(md("""
+    ## Setup and parameters
+
+    `SWEEPS` sets the area.
+    `SAMPLE` is the sample file of `rema cluster-randoms`: bins in z_λ and λ, cuts, the external
+    selection (none here) and the number of copies per cluster.
+    """))
+
+    c.append(code(SETUP_COMMON + SWEEPS_DEFAULT + STRIP_INPUTS + '''
+import json
+
+import yaml
+from astropy.io import fits
+
+import rema
+from rema.config import RemaConfig
+from rema.io.tables import read_table
+from rema.randoms.domain import RunDomain
+
+WORK = REMA_WORK / "cluster_randoms"
+WORK.mkdir(parents=True, exist_ok=True)
+CATALOG = PRODUCTS / "rema_dr11_v0.2.0" / "clusters_dr11.fits"   # the combined DR11 south catalogue
+
+SAMPLE = {"name": "lambda_vlim", "z_edges": [0.10, 0.30, 0.50, 0.70], "obs_edges": [10, 20, 40, 1000],
+          "detection_from_bin": False, "cuts": [], "selection": None, "n_samp": 100}
+(WORK / "sample.yaml").write_text(yaml.safe_dump(SAMPLE, sort_keys=False))
+
+print(f"rema {rema.__version__}, jax {jax.__version__}, devices: {jax.devices()}")
+print(f"{len(SWEEPS)} sweeps, {SKY.area_deg2():.1f} deg², sky: {SKY}")
+'''))
+
+    c.append(code(STYLE))
+
+    c.append(md("""
+    ## The clusters of the area, the domain and the footprint
+
+    The clusters of the production catalogue inside the area are written to a catalogue of their
+    own, with the `CONFIG` HDU that the commands read their configuration from.
+    The domain is the area covered by the runs: for merged runs, `rema cluster-randoms domain`
+    takes the own boxes of their finished regions; here it is the boxes of the sweeps, with the
+    |b| > 15° cut of the catalogue.
+    """))
+
+    c.append(code('''
+t0 = time.perf_counter()
+CLUSTERS = WORK / "clusters.fits"
+with fits.open(CATALOG, memmap=True) as h:
+    d = h["CLUSTERS"].data
+    inside = SKY.contains(np.asarray(d["RA"]), np.asarray(d["DEC"]))
+    fits.HDUList([fits.PrimaryHDU(header=h[0].header),
+                  fits.BinTableHDU(d[inside], header=h["CLUSTERS"].header, name="CLUSTERS"),
+                  h["CONFIG"].copy()]).writeto(CLUSTERS, overwrite=True)
+    cfg = RemaConfig.from_dict(yaml.safe_load(h["CONFIG"].data["YAML"][0]))
+cat = read_table(CLUSTERS, columns=["RA", "DEC", "LAMBDA", "Z_LAMBDA"], hdu="CLUSTERS")
+print(f"{inside.sum():,} clusters in the area, {np.sum(cat['LAMBDA'] >= 10):,} with λ ≥ 10")
+
+DOMAIN = WORK / "domain.fits"
+RunDomain(boxes=[[b.ra_min, b.ra_max, b.dec_min, b.dec_max] for b in SKY.boxes],
+          parts=np.zeros(len(SKY.boxes)), regions=np.arange(len(SKY.boxes)), glat_min=15.0).write(DOMAIN)
+fp = sky_footprint(cfg)
+T["inputs"] = time.perf_counter() - t0
+print(f"footprint: unmasked area {fp.area_deg2():.2f} deg²; in {T['inputs']:.0f} s")
+'''))
+
+    c.append(md("""
+    ## The z_vlim map
+
+    `vlim-map` gives every pixel of the footprint the redshift z_vlim up to which a galaxy of
+    0.2 L* reaches the 5σ depth in the reference band, so that every member counted in λ is
+    detectable below it.
+    With the randoms, the area of a pixel is the number of good random points of the domain in it
+    over their density.
+    """))
+
+    c.append(code('''
+t0 = time.perf_counter()
+ZVLIM = WORK / "zvlim.fits"
+run_rema("cluster-randoms", "vlim-map", "--footprint", FOOTPRINT, "--domain", DOMAIN, "--catalog", CLUSTERS,
+     "--out", ZVLIM, *RANDOMS)
+T["vlim-map"] = time.perf_counter() - t0
+'''))
+
+    c.append(md("""
+    ## Copies, their placement and the sample
+
+    - `copies` selects the clusters of the sample (in the domain, below z_vlim at their own
+      position, in the bins) and copies each `n_samp` times to random points with z_vlim above its
+      redshift.
+    - `place` lays each copy's aperture r_λ on the footprint and records SCALEVAL, MASKFRAC and r_λ.
+    - `sample` gives the weights: a copy passes when MASKFRAC < 0.2 and λ/SCALEVAL ≥ 3, and the
+      weights of a cluster's passing copies add up to `n_samp`.
+    """))
+
+    c.append(code('''
+COPIES, SAMPLE_FITS = WORK / "copies.fits", WORK / "lambda_vlim.fits"
+t0 = time.perf_counter()
+run_rema("cluster-randoms", "copies", "--clusters", CLUSTERS, "--spec", WORK / "sample.yaml", "--zvlim", ZVLIM,
+     "--domain", DOMAIN, "--out", COPIES, *RANDOMS)
+T["copies"] = time.perf_counter() - t0
+t0 = time.perf_counter()
+run_rema("cluster-randoms", "place", "--copies", COPIES, "--footprint", FOOTPRINT)
+T["place"] = time.perf_counter() - t0
+t0 = time.perf_counter()
+run_rema("cluster-randoms", "sample", "--clusters", CLUSTERS, "--spec", WORK / "sample.yaml", "--zvlim", ZVLIM,
+     "--domain", DOMAIN, "--copies", COPIES, "--out", SAMPLE_FITS)
+T["sample"] = time.perf_counter() - t0
+'''))
+
+    c.append(md("""
+    The sample file holds the clusters (`CLUSTERS`), the weighted random points (`RANDOMS`), the
+    per-cluster diagnostics (`SOURCES`), the sample definition and the configuration.
+    The weighted randoms have the redshift and richness distribution of the clusters by
+    construction; their positions follow the mask and the volume limit.
+    """))
+
+    c.append(code('''
+data = read_table(SAMPLE_FITS, hdu="CLUSTERS")
+rand = read_table(SAMPLE_FITS, hdu="RANDOMS")
+print(f"{data['RA'].size:,} clusters, {rand['RA'].size:,} random points, sum of weights "
+      f"{rand['WEIGHT'].sum():,.0f} = {rand['WEIGHT'].sum() / data['RA'].size:.1f} per cluster")
+
+fig, axes = plt.subplots(1, 3, figsize=(12, 4.5), constrained_layout=True)
+ax = axes[0]
+sub = np.random.default_rng(1).choice(rand["RA"].size, min(20000, rand["RA"].size), replace=False)
+ax.scatter(rand["RA"][sub], rand["DEC"][sub], s=0.3, color=GREY, label="randoms")
+ax.scatter(data["RA"], data["DEC"], s=6, color=ORANGE, label="clusters")
+outline(ax, SKY, color=BLUE, lw=1)
+ax.invert_xaxis()
+ax.set(xlabel="RA [deg]", ylabel="Dec [deg]", aspect="equal")
+ax.legend(loc="lower left", markerscale=4, fontsize=8)
+for ax, col, bins, label in ((axes[1], "Z", np.linspace(0.1, 0.7, 25), "z_λ"),
+                             (axes[2], "LAMBDA", np.geomspace(10, 200, 20), "λ")):
+    xd = data["Z_LAMBDA"] if col == "Z" else data["LAMBDA"]
+    ax.hist(xd, bins, color=ORANGE, histtype="step", lw=1.5, label="clusters")
+    ax.hist(rand[col], bins, weights=rand["WEIGHT"] / SAMPLE["n_samp"], color=BLUE, histtype="step",
+            ls="--", label="randoms / n_samp")
+    ax.set(xlabel=label, ylabel="number")
+    if col == "LAMBDA":
+        ax.set(xscale="log", yscale="log")
+axes[1].legend(fontsize=8)
+plt.show()
+'''))
+
+    c.append(md("""
+    ## Data against randoms
+
+    `qa` bins the clusters and the weighted randoms in quantities that could modulate the density
+    (z_vlim, the depths, the unmasked fraction, |b|), averaged over NSIDE-64 pixels, and gives the
+    ratio of their normalised densities with its χ² against 1.
+    The randoms follow the unmasked fraction.
+    Against the depths and z_vlim the ratio falls from the shallow to the deep sky, as over the whole
+    catalogue ([Cluster randoms](../cluster_randoms.rst), *Data against randoms on DR11*): the trend
+    comes from the catalogue at fixed λ, not from the randoms, and clustering measurements need
+    weights against the depth.
+    On a strip, |b| changes with the depth, so it shows a trend too.
+    """))
+
+    c.append(code('''
+QA = WORK / "lambda_vlim_qa.json"
+t0 = time.perf_counter()
+run_rema("cluster-randoms", "qa", "--sample", SAMPLE_FITS, "--zvlim", ZVLIM, "--domain", DOMAIN,
+     "--nbins", 4, "--out", QA)
+T["qa"] = time.perf_counter() - t0
+qa = json.loads(QA.read_text())
+
+names = [n for n in qa if np.isfinite(qa[n]["all"]["CHI2"])]
+fig, axes = plt.subplots(1, len(names), figsize=(3 * len(names), 3), sharey=True, constrained_layout=True)
+for ax, n in zip(np.atleast_1d(axes), names):
+    a = qa[n]["all"]
+    ax.errorbar(a["CENTRE"], a["RATIO"], a["ERR"], color=BLUE, marker="o", ms=4, lw=1)
+    ax.axhline(1, color=GREY, lw=1)
+    ax.set(xlabel=n, title=f"χ² {a['CHI2']:.1f} / {a['NDOF']}")
+np.atleast_1d(axes)[0].set_ylabel("data / randoms")
+plt.show()
+'''))
+
+    c.append(code('''
+print("wall-clock times: " + ", ".join(f"{k} {v:.0f} s" for k, v in T.items()))
+'''))
+    return c
+
+
 # --------------------------------------------------------------------------- write, run, check
-BUILDERS = {"blind": blind_cells, "pipeline": pipeline_cells, "scan": scan_cells, "redmapper": redmapper_cells}
+BUILDERS = {"blind": blind_cells, "pipeline": pipeline_cells, "scan": scan_cells, "redmapper": redmapper_cells,
+            "calibrate": calibrate_cells, "grid_lambda": grid_lambda_cells, "cluster_randoms": cluster_randoms_cells}
 FORBIDDEN = ("cla" + "ude", "/tmp/")
 
 

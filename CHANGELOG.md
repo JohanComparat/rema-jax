@@ -20,6 +20,24 @@
   (`w1_test.sh`, `w1_positions.py`) and the comparison with the production scan (`w1_compare.py`).
 - Documentation page *WISE W1 as a fifth band: clusters to z = 1.4* (`docs/w1_highz.rst`).
 
+### Documentation
+
+- Three notebooks on the sweeps of the blind notebook, built by `docs/notebooks/build_notebooks.py`:
+  `calibrate_dr11` (`rema calibrate` with its diagnostic plots, the model against the template and
+  the production calibration, `calib.sigma_max` in the initial model), `grid_lambda_dr11`
+  (`grid_points` and `run_grid` on the levels 64 to 256, compared with the DR11 south grid) and
+  `cluster_randoms_dr11` (the steps of `rema cluster-randoms` on the clusters of the production
+  catalogue in the area, and the data/randoms ratios of `qa`).
+  The notebooks that run on the same sweeps share one footprint (`REMA_WORK/footprints`).
+- Reference page: a table of every command and of the steps of `rema cluster-randoms`, with the page
+  that uses each, and `rema zred`.
+- Python API page: `rema.calib.{init,fit,corrections,wcen,plots}`, `rema.core.{context,maskcorr}`,
+  `rema.model.{splines,likelihood,profiles}`, `rema.sky.{neighbors,healpix}` and
+  `rema.randoms.products`.
+- Tour: the printed outputs and the finite-difference note re-run with the current code.
+- Blind and scan notebooks: links to the new notebooks and to `rema scan-positions` (markdown only;
+  the outputs are those of rema 0.5.2).
+
 ## [0.7.0] - 2026-11-26
 
 ### Added

@@ -27,8 +27,9 @@ They cover:
 - :doc:`tour`: two minutes on a laptop, without data;
 - :doc:`dr11`: the chain on three DR11 sweeps, step by step;
 - the :ref:`notebooks <notebooks>`: a set of sweeps as one region, the same sweeps through the
-  high-performance computing (HPC) pipeline, one cluster in scan mode, and the figures of the
-  production catalogue;
+  high-performance computing (HPC) pipeline, one cluster in scan mode, the figures of the
+  production catalogue, and, on the same sweeps, the red-sequence calibration, the richness on a
+  sky grid and the random catalogue of a volume-limited sample;
 - :doc:`hpc` and :doc:`ccin2p3`: production runs on an HPC system, and the DR11 catalogue at
   CC-IN2P3;
 - :doc:`design`: the algorithm, the deviations from redMaPPer and the validation.
@@ -113,6 +114,9 @@ Differences from redMaPPer
    notebooks/pipeline_dr11
    notebooks/scan_dr11
    notebooks/redmapper_dr11
+   notebooks/calibrate_dr11
+   notebooks/grid_lambda_dr11
+   notebooks/cluster_randoms_dr11
 
 .. toctree::
    :maxdepth: 2

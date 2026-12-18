@@ -50,14 +50,14 @@ Blind mode and spectroscopic post-processing
 
 .. code-block:: text
 
-   53 clusters (lambda/S >= 3, MASKFRAC < 0.2), 543 members
+   55 clusters (lambda/S >= 3, MASKFRAC < 0.2), 558 members
        RA     Dec   Z_LAMBDA  LAMBDA  SPEC_Z_BOOT  VDISP +- ERR  N_MEMBERS
-    10.500 -0.300   0.3014    39.6       0.2989    788 +- 322         15
-    11.000  0.300   0.5598    31.7       0.5519    800 +- 143         15
-    11.416 -0.283   0.8806     6.1          nan    nan +- nan          0
+    10.500 -0.300   0.3017    39.6       0.2988    788 +- 302         15
+    11.000  0.300   0.5596    31.7       0.5521    800 +- 150         15
+    11.416 -0.283   0.8829     6.1          nan    nan +- nan          0
 
 The injected clusters had (z, λ) = (0.30, 40) and (0.55, 30), and σ_v = 700 km/s.
-Blind mode recovers them at z_λ = 0.3014 and 0.5598, with λ = 39.6 and 31.7.
+Blind mode recovers them at z_λ = 0.3017 and 0.5596, with λ = 39.6 and 31.7.
 
 - :func:`~rema.modes.blind.run_blind` runs four stages:
 
@@ -95,8 +95,8 @@ Scan mode
 
 .. code-block:: text
 
-   input 0: ZMAX 0.315  Z_LAMBDA_OPT 0.3014  LAMBDA_OPT 39.6  centre offset 0.0 arcsec
-   input 1: ZMAX 0.555  Z_LAMBDA_OPT 0.5598  LAMBDA_OPT 31.7  centre offset 0.0 arcsec
+   input 0: ZMAX 0.315  Z_LAMBDA_OPT 0.3017  LAMBDA_OPT 39.6  centre offset 0.0 arcsec
+   input 1: ZMAX 0.555  Z_LAMBDA_OPT 0.5597  LAMBDA_OPT 31.7  centre offset 0.0 arcsec
 
 :func:`~rema.modes.scan.run_scan` is redMaPPer's zscan.
 It keeps every input position, including those without a cluster, and runs four steps:
@@ -118,8 +118,8 @@ Derivatives of λ
 
 .. code-block:: text
 
-   lambda 39.65  dlambda/dz -18.3  (finite difference -18.1)
-   dlambda/d(mean colour) at the z = 0.30 node:  g-r -1.3  r-i -12.5  i-z -15.1
+   lambda 39.65  dlambda/dz -6.1  (finite difference -5.8)
+   dlambda/d(mean colour) at the z = 0.30 node:  g-r 6.3  r-i -17.0  i-z -9.6
 
 - :func:`~rema.core.richness.richness` solves Σ pmem = λ K(r_λ) inside
   ``jax.lax.custom_root``, without differentiating through the iterations.
@@ -141,8 +141,8 @@ Derivatives of λ
    Each bright galaxy enters θ_i, the soft luminosity cut, over a width set by its photometric
    error (≈ 0.01 mag, or Δz ≈ 0.002).
    λ(z) is smooth but varies on scales of Δz ~ 10⁻³.
-   At z = 0.32 in this mock, a centred difference with h = 10⁻³ gives +126, while the
-   derivative is −11.6.
-   In float32 the finite difference converges to the autodiff value for h ≲ 3 × 10⁻⁵, and for the
-   colour nodes at h ~ 10⁻⁴.
+   At z = 0.32 in this mock, a centred difference with h = 10⁻³ gives +71, while the
+   derivative is −18.0.
+   In float32 the finite difference converges to the autodiff value for h ≲ 10⁻⁵ (−20.2 at
+   h = 10⁻⁵), and for the colour nodes at h ~ 10⁻⁴.
    A gradient-based fit through λ(z) has to deal with this structure.

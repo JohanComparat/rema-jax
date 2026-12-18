@@ -65,6 +65,24 @@ Large runs
 .. automodule:: rema.calib.driver
    :members: calibrate_region, calibrate_wcen
 
+The steps that ``calibrate_region`` chains: the initial model, the fit of the red-sequence nodes,
+the zred and z_λ corrections, and the wcen fit.
+
+.. automodule:: rema.calib.init
+   :members: observed_colours, initial_model
+
+.. automodule:: rema.calib.fit
+   :members: fit_redsequence, update_pivot
+
+.. automodule:: rema.calib.corrections
+   :members: fit_zred_correction, fit_zlambda_correction, fit_zred_uncorr
+
+.. automodule:: rema.calib.wcen
+   :members: select_training, fit_lnw, fit_lnw_cen, fit_central_mag
+
+.. automodule:: rema.calib.plots
+   :members: plot_redsequence, plot_zlambda
+
 Kernels
 -------
 
@@ -82,6 +100,27 @@ Kernels
 
 .. automodule:: rema.model.redsequence
    :members: RSModel, ZredCorrection
+
+.. automodule:: rema.model.splines
+   :members: NaturalSpline
+
+.. automodule:: rema.model.likelihood
+   :members: chisq, chisq_lupt, chisq_mag
+
+.. automodule:: rema.model.profiles
+   :members: nfw_sigma, theta_r, schechter, lumnorm, theta_i, MStar
+
+.. automodule:: rema.core.context
+   :members: FilterModel
+
+.. automodule:: rema.core.maskcorr
+   :members: footprint_completeness, radial_completeness, selection_completeness, member_mag_limit
+
+.. automodule:: rema.sky.neighbors
+   :members: NeighborIndex, Padded
+
+.. automodule:: rema.sky.healpix
+   :members: ang2pix_nest, ang2pix_nest_np, pix_area_deg2
 
 .. automodule:: rema.validate.mocks
    :members: mock_field, mock_cluster, mock_template_cluster, GaussianPhotoz, concat
@@ -203,6 +242,9 @@ See :doc:`cluster_randoms`.
 
 .. automodule:: rema.randoms.config
    :members: RandomsConfig, VlimConfig, GenerateConfig
+
+.. automodule:: rema.randoms.products
+   :members: write_copies, read_copies, write_sample, provenance
 
 Model tables
 ------------

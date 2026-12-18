@@ -2,8 +2,114 @@ Configuration and products
 ==========================
 
 ``rema`` reads every setting from one YAML file and writes its products as FITS files.
-The configuration keys are listed under `Configuration file`_, the files and their columns under
-`Output files`_.
+The commands are listed under `Commands`_, the configuration keys under `Configuration file`_, and
+the files and their columns under `Output files`_.
+
+Commands
+--------
+
+Every command prints its arguments with ``rema <command> -h``.
+The last column names the page that runs it.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 50 28
+
+   * - Command
+     - Input → product
+     - Used in
+   * - ``ingest``
+     - DR11 sweeps → galaxy table(s)
+     - :doc:`dr11`, :doc:`hpc`
+   * - ``randoms-index``
+     - DR11 randoms → pixel-sorted copies, read once
+     - :doc:`dr11`, :doc:`hpc`
+   * - ``maps``
+     - DR11 randoms → footprint and depth map
+     - :doc:`dr11`, :doc:`hpc`
+   * - ``calib-import``
+     - redMaPPer pars file → ``rema`` calibration
+     - :doc:`dr11`
+   * - ``calibrate``
+     - galaxy table with spectroscopic redshifts → calibration
+     - :doc:`dr11`, :doc:`notebooks/calibrate_dr11`
+   * - ``background``
+     - calibration → the same with the χ² and zred backgrounds
+     - :doc:`dr11`
+   * - ``zred``
+     - galaxy table and calibration → zred of every galaxy
+     - this page
+   * - ``blind``
+     - galaxy table, footprint, calibration → cluster catalogue and members
+     - :doc:`dr11`, :doc:`notebooks/blind_dr11`
+   * - ``scan``
+     - positions → λ(z), z_λ and members at each
+     - :doc:`dr11`, :doc:`notebooks/scan_dr11`
+   * - ``scan-positions``
+     - a table of positions → ``scan`` and ``specpost`` joined to it, ingesting the sweeps it needs
+     - :doc:`public_catalogues_scan`
+   * - ``specpost``
+     - catalogue and spectroscopic redshifts → velocity-clipped redshift and dispersion
+     - :doc:`dr11`
+   * - ``remeasure``
+     - catalogue → λ at fixed centres in other cosmologies
+     - :doc:`cosmology_sensitivity`
+   * - ``pscd``
+     - galaxy table with photo-z → photo-z space detections
+     - :doc:`photoz_finders`
+   * - ``grid-points``
+     - footprint → points of one level of the nested HEALPix grid
+     - :doc:`grid_lambda_scan`, :doc:`notebooks/grid_lambda_dr11`
+   * - ``grid-lambda``
+     - grid points → λ(z) in the percolation aperture, without centring
+     - :doc:`grid_lambda_scan`, :doc:`notebooks/grid_lambda_dr11`
+   * - ``regions``, ``todo``, ``status``, ``merge``
+     - large runs: plan of the regions; missing ingest chunks and randoms indexes; done, missing
+       and stale regions; merged catalogue with its QA
+     - :doc:`hpc`, :doc:`notebooks/pipeline_dr11`
+   * - ``cluster-randoms``
+     - steps below: volume-limited samples and their randoms
+     - :doc:`cluster_randoms`, :doc:`notebooks/cluster_randoms_dr11`
+
+The steps of ``rema cluster-randoms``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Step
+     - Input → product
+   * - ``domain``
+     - merged runs → their area (own boxes of the finished regions)
+   * - ``vlim-map``
+     - footprint → z_vlim map
+   * - ``copies``
+     - sample → copies of its clusters at random points
+   * - ``place``
+     - copies → their aperture completeness
+   * - ``sample``
+     - catalogue, z_vlim map, placed copies → the sample and its weighted randoms
+   * - ``qa``
+     - sample and randoms → data/randoms ratio against depth, \|b\| and seams
+   * - ``external-join``
+     - X-ray or SZ catalogue → its scan joined to its own columns (``EXT_*``)
+   * - ``erass1-model``, ``psz2-model``, ``act-selfn``
+     - inputs of the external selection functions: eRASS1 detection model, PSZ2 noise model, ACT DR6
+       selection map
+   * - ``tracer-randoms``
+     - domain and z_vlim map → DR11 random points with ``ZVLIM``, for a galaxy tracer
+   * - ``annotate``
+     - positions → the same with the ``ZVLIM`` of a map, cut to the domain
+   * - ``dump-config``
+     - catalogue → its stored configuration, as YAML
+
+``rema zred`` writes the table ``ZRED`` with ``ID``, ``ZRED``, ``ZRED_E``, ``ZRED_UNCORR``,
+``ZRED_UNCORR_E`` and ``ZRED_CHISQ`` for every galaxy of a table (``--box`` restricts it to a data
+box):
+
+.. code-block:: bash
+
+   rema zred --calib calib.fits --galaxies galaxies.fits --out zred.fits
 
 Configuration file
 ------------------

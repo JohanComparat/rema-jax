@@ -8,8 +8,8 @@ Steps 1–3 prepare the data, the galaxies and the footprint, step 4 calibrates 
 steps 5 and 6 find clusters blindly or at given positions, step 7 adds the spectroscopic
 redshifts and step 8 reads the catalogue.
 Each step writes a FITS file that the next one reads, so a step can be rerun on its own.
-The :ref:`notebooks <notebooks>` run the same chain through the Python API, on one sweep and on
-one cluster.
+The :ref:`notebooks <notebooks>` run the same chain through the Python API, on a set of sweeps
+and on one cluster; :doc:`notebooks/calibrate_dr11` runs step 4 on these three sweeps.
 
 1. Sweeps, photo-z files and randoms
 ------------------------------------

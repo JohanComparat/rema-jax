@@ -12,6 +12,13 @@
   Gaussian prior that pulls the mean colours towards the starting template above a redshift.
 - Documentation page *Euclid Q1: clusters with VIS, Y, J and H* (`docs/euclid_q1.rst`): galaxy tables
   from the Q1 catalogue, calibration to z = 1.5 and blind catalogues in the three Deep Fields.
+- WISE W1 as a survey band (`survey.bands: [g, r, i, z, w1]`): the footprint takes `PSFDEPTH_W1` of
+  the randoms as the depth and as the coverage of W1, and the extinction coefficient of W1 is 0.184
+  (`rema.config.extinction_coefficient`, `rema.sky.maps.depth_column`).
+- `scripts/w1/`: the W1 study on DR11 south, with its configuration (`w1_dr11.yaml`, model to
+  z = 1.4), the diagnostics of the W1 photometry (`w1_diagnostics.py`), the CC-IN2P3 driver
+  (`w1_test.sh`, `w1_positions.py`) and the comparison with the production scan (`w1_compare.py`).
+- Documentation page *WISE W1 as a fifth band: clusters to z = 1.4* (`docs/w1_highz.rst`).
 
 ## [0.7.0] - 2026-11-26
 

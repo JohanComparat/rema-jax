@@ -17,6 +17,10 @@ NOBS, GALDEPTH and MASKBITS at their exact positions. They give, per NESTED HEAL
   sigma_f = 1 / sqrt(GALDEPTH) / MW_TRANSMISSION (the 5-sigma depth is
   22.5 - 2.5 log10(5 / sqrt(GALDEPTH)) mag).
 
+The randoms have neither NOBS nor GALDEPTH in the WISE bands (``w1``, ``w2``). For these bands
+the depth is PSFDEPTH, the inverse variance of the forced photometry of a point source (AB
+nanomaggies), and coverage is a positive finite PSFDEPTH.
+
 Pixels without randoms are absent (fraction good 0). Depths of pixels without good randoms fall
 back to the parent pixel at ``nside_fine / 4``, then to the global median.
 
@@ -35,10 +39,30 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.special import ndtr
 
-from ..config import EXTINCTION_DECAM, RemaConfig
+from ..config import EXTINCTION_WISE, RemaConfig, extinction_coefficient
 from ..io.tables import read_table, table_hdu, write_fits
 from .healpix import ang2pix_nest, ang2pix_nest_np, pix_area_deg2
 from .regions import Box, BoxUnion, sky_from_header, sky_header
+
+
+def depth_column(band: str) -> str:
+    """Return the randoms column holding the depth of ``band``.
+
+    >>> depth_column("z"), depth_column("w1")
+    ('GALDEPTH_Z', 'PSFDEPTH_W1')
+    """
+    kind = "PSFDEPTH" if band.lower() in EXTINCTION_WISE else "GALDEPTH"
+    return f"{kind}_{band.upper()}"
+
+
+def nobs_column(band: str) -> str | None:
+    """Return the randoms column holding the number of exposures in ``band``, None for a WISE band.
+
+    >>> nobs_column("z"), nobs_column("w1")
+    ('NOBS_Z', None)
+    """
+    return None if band.lower() in EXTINCTION_WISE else f"NOBS_{band.upper()}"
+
 
 # SIGF of pixels without any good random anywhere in the input (FRACGOOD = 0 there, so the value
 # only has to be finite): a 1-sigma error of 1e3 nanomaggies, i.e. no depth.
@@ -121,7 +145,7 @@ def sigma_flux_from_depth(depth_ivar, ebv, band: str):
     >>> round(float(sigma_flux_from_depth(66.84, 0.0, "z")), 4)   # 5-sigma depth 23.03 mag
     0.1223
     """
-    mw = 10.0 ** (-0.4 * EXTINCTION_DECAM[band] * np.asarray(ebv))
+    mw = 10.0 ** (-0.4 * extinction_coefficient(band) * np.asarray(ebv))
     with np.errstate(divide="ignore", invalid="ignore"):
         return 1.0 / np.sqrt(np.asarray(depth_ivar, np.float64)) / mw
 
@@ -212,14 +236,16 @@ class Footprint:
 def good_randoms(r: dict, cfg: RemaConfig) -> np.ndarray:
     """Return the mask of randoms passing the galaxies' footprint cuts.
 
-    The cuts are MASKBITS, NOBS and a positive finite GALDEPTH in every band, and E(B-V) below
-    ``survey.ebv_max`` when it is set.
+    The cuts are MASKBITS, NOBS and a positive finite depth (:func:`depth_column`) in every band,
+    and E(B-V) below ``survey.ebv_max`` when it is set. A WISE band has no NOBS cut.
     """
     reject = np.int64(sum(1 << int(b) for b in cfg.survey.maskbits_reject))
     ok = (r["MASKBITS"].astype(np.int64) & reject) == 0
     for b in cfg.survey.bands:
-        ok &= r[f"NOBS_{b.upper()}"] >= cfg.survey.nobs_min
-        ok &= np.isfinite(r[f"GALDEPTH_{b.upper()}"]) & (r[f"GALDEPTH_{b.upper()}"] > 0)
+        if nobs_column(b) is not None:
+            ok &= r[nobs_column(b)] >= cfg.survey.nobs_min
+        depth = r[depth_column(b)]
+        ok &= np.isfinite(depth) & (depth > 0)
     if cfg.survey.ebv_max is not None:
         ok &= r["EBV"] < cfg.survey.ebv_max
     return ok
@@ -254,7 +280,7 @@ def build_footprint(randoms: dict, cfg: RemaConfig | None = None, box: Box | Box
     j = np.clip(np.searchsorted(upar, parent), 0, max(upar.size - 1, 0))
     has_parent = (upar.size > 0) & (upar[j] == parent) if upar.size else np.zeros(parent.size, bool)
     for b in bands:
-        sig = sigma_flux_from_depth(r[f"GALDEPTH_{b}"][good], r["EBV"][good], b.lower())
+        sig = sigma_flux_from_depth(r[depth_column(b)][good], r["EBV"][good], b.lower())
         med = _grouped_median(inv[good], sig, upix.size)
         pmed = _grouped_median(ipar, sig, upar.size)
         fill_parent = np.where(has_parent, pmed[j] if upar.size else np.nan, np.nan)
@@ -298,9 +324,7 @@ def read_randoms(path: str | Path, cfg: RemaConfig | None = None, box: Box | Non
     from astropy.io import fits
 
     cfg = cfg or RemaConfig()
-    bands = [b.upper() for b in cfg.survey.bands]
-    cols = ["RA", "DEC", "MASKBITS", "EBV"] + [f"NOBS_{b}" for b in bands] + \
-           [f"GALDEPTH_{b}" for b in bands]
+    cols = _randoms_columns(cfg)
     out = {c: [] for c in cols}
     with fits.open(path, memmap=True) as h:
         data = h[1].data
@@ -328,9 +352,9 @@ RANDOMS_INDEX_NSIDE = 64
 
 def _randoms_columns(cfg: RemaConfig) -> list[str]:
     """Return the names of the randoms columns read for the footprint."""
-    bands = [b.upper() for b in cfg.survey.bands]
-    return ["RA", "DEC", "MASKBITS", "EBV"] + [f"NOBS_{b}" for b in bands] + \
-           [f"GALDEPTH_{b}" for b in bands]
+    bands = cfg.survey.bands
+    return ["RA", "DEC", "MASKBITS", "EBV"] + [nobs_column(b) for b in bands if nobs_column(b)] + \
+           [depth_column(b) for b in bands]
 
 
 def index_randoms(path: str | Path, outdir: str | Path, cfg: RemaConfig | None = None,

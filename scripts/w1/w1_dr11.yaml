@@ -1,0 +1,18 @@
+# W1 study (scripts/w1/w1_test.sh): the production configuration (scripts/slurm/dr11_south.yaml)
+# with WISE W1 as a fifth band and a red-sequence model to z = 1.4. Keys not given keep their
+# defaults.
+#
+# - MASKBITS bit 8 (WISEM1, bright stars in W1) is rejected in addition to the production bits.
+# - survey.mag_max is fixed, so that the galaxy tables do not depend on the redshift range and the
+#   variants of the study share them; the selection is then the z-band S/N >= 5.
+# - The variant w1_z09 overrides model.zrange and scan.zrange (0.05-0.9 and 0.05-1.0).
+survey:
+  bands: [g, r, i, z, w1]
+  ref_band: z
+  maskbits_reject: [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 17, 18]
+  ebv_max: 0.2
+  mag_max: 25.0
+model:
+  zrange: [0.05, 1.4]
+scan:
+  zrange: [0.05, 1.5]
